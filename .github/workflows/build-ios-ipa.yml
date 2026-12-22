@@ -16,9 +16,12 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
-  macos-tests:
+  build-and-test:
+    name: Test & Build unsigned iOS IPA
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 55
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -36,20 +39,6 @@ jobs:
           swift test --filter PlaybackStallDetectorTests
           swift test --filter nowPlayingLiveClockSanitizationAndArtworkPreservation
           swift test --filter AudioQualityFileSizeTests
-
-  ios-ipa:
-    runs-on: macos-26
-    timeout-minutes: 45
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check pinned Xcode
-        run: |
-          [ -d "$DEVELOPER_DIR" ] || { echo "Pinned Xcode not on this runner: $DEVELOPER_DIR" >&2; exit 1; }
-          xcodebuild -version
-          swift --version
 
       - name: Build unsigned iOS IPA
         run: |
