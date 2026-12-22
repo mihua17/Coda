@@ -75,14 +75,14 @@ jobs:
       - name: Publish unsigned iOS IPA to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: latest-unsigned
+          TARGET_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
           NOTES="$(printf 'Unsigned iOS Release (arm64) build from commit `%s` ([workflow run #%s](%s/%s/actions/runs/%s)). Re-sign before installing on device.' \
             "$SHORT_SHA" "$GITHUB_RUN_NUMBER" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
-          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/${RELEASE_TAG}"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/Coda-iOS-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" \
@@ -91,6 +91,7 @@ jobs:
               --latest
           else
             gh release create "$RELEASE_TAG" dist/Coda-iOS-unsigned.ipa \
+              --target "$TARGET_REF" \
               --title "Latest Unsigned IPA (${SHORT_SHA})" \
               --notes "$NOTES" \
               --latest
