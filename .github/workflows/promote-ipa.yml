@@ -11,6 +11,7 @@ jobs:
       - name: Download artifact and publish latest-unsigned release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           ARTIFACT_ID: "17553343434"
           TARGET_SHA: "d4b20189d4c861ce97ef584a3bea87108a598165"
           SHORT_SHA: "d4b2018"
