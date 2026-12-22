@@ -724,7 +724,7 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("优先空间音频", oldValue, preferSpatialAudio); UserDefaults.standard.set(preferSpatialAudio, forKey: Keys.preferSpatialAudio) }
     }
 
-    static let stallAutoSwitchThresholdRange = 2...5
+    nonisolated static let stallAutoSwitchThresholdRange = 2...5
 
     /// Automatically switches source or downgrades quality for the current track
     /// when repeated mid-playback rebuffering occurs. Disabled by default.

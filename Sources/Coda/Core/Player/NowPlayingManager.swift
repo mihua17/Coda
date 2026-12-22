@@ -472,7 +472,9 @@ final class NowPlayingManager {
     /// values are supplied) without regenerating or mutating `MPMediaItemPropertyArtwork`.
     private func publishNowPlayingInfo(elapsed explicitElapsed: TimeInterval? = nil, rate explicitRate: Double? = nil) {
         guard !info.isEmpty else { return }
-        let live = (explicitElapsed == nil || explicitRate == nil) ? livePlaybackClock() : (0.0, 0.0)
+        let live: (elapsed: TimeInterval, rate: Double) = (explicitElapsed == nil || explicitRate == nil)
+            ? livePlaybackClock()
+            : (elapsed: 0.0, rate: 0.0)
         let applied = Self.applyingLivePlaybackClock(
             to: info,
             elapsed: explicitElapsed ?? live.elapsed,
