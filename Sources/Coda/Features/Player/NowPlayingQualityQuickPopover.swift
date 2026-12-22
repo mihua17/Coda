@@ -631,48 +631,73 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
     private static let headerHeight: CGFloat = 40
     private static let footerHeight: CGFloat = 46
 
+    private struct PopoverLayout {
+        let bubbleWidth: CGFloat
+        let bubbleLeftX: CGFloat
+        let arrowLocalX: CGFloat
+        let topLimit: CGFloat
+        let maxBubbleHeight: CGFloat
+    }
+
+    private func computeLayout(for proxy: GeometryProxy) -> PopoverLayout {
+        let safeRect = anchor.map { proxy[$0] }
+        let hasValidAnchor = safeRect.map { !$0.isEmpty && $0.minX.isFinite && $0.minY.isFinite } ?? false
+        let fallbackCenterX: CGFloat = proxy.size.width / 2
+        let fallbackTopY: CGFloat = max(proxy.safeAreaInsets.top + 220, proxy.size.height - 290)
+        let badgeMidX: CGFloat = hasValidAnchor ? (safeRect?.midX ?? fallbackCenterX) : fallbackCenterX
+        let badgeMinY: CGFloat = hasValidAnchor ? (safeRect?.minY ?? fallbackTopY) : fallbackTopY
+
+        let horizontalMargin: CGFloat = 16
+        let bubbleWidth: CGFloat = min(256, max(220, proxy.size.width - horizontalMargin * 2))
+        let maxLeftX: CGFloat = max(horizontalMargin, proxy.size.width - horizontalMargin - bubbleWidth)
+        let bubbleLeftX: CGFloat = min(max(horizontalMargin, badgeMidX - bubbleWidth / 2), maxLeftX)
+        let minArrowX: CGFloat = Self.cornerRadius + Self.arrowWidth / 2 + 4
+        let maxArrowX: CGFloat = bubbleWidth - minArrowX
+        let arrowLocalX: CGFloat = min(max(minArrowX, badgeMidX - bubbleLeftX), maxArrowX)
+
+        let topLimit: CGFloat = max(proxy.safeAreaInsets.top + 12, 16)
+        let arrowTipY: CGFloat = max(topLimit + 152, badgeMinY - 4)
+        let maxBubbleHeight: CGFloat = max(152, arrowTipY - topLimit)
+        return PopoverLayout(
+            bubbleWidth: bubbleWidth,
+            bubbleLeftX: bubbleLeftX,
+            arrowLocalX: arrowLocalX,
+            topLimit: topLimit,
+            maxBubbleHeight: maxBubbleHeight
+        )
+    }
+
+    private var bubbleTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom))
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let safeRect = anchor.map { proxy[$0] }
-            let hasValidAnchor = safeRect.map { !$0.isEmpty && $0.minX.isFinite && $0.minY.isFinite } ?? false
-            let fallbackCenterX = proxy.size.width / 2
-            let fallbackTopY = max(proxy.safeAreaInsets.top + 220, proxy.size.height - 290)
-            let badgeMidX = hasValidAnchor ? (safeRect?.midX ?? fallbackCenterX) : fallbackCenterX
-            let badgeMinY = hasValidAnchor ? (safeRect?.minY ?? fallbackTopY) : fallbackTopY
-
-            let horizontalMargin: CGFloat = 16
-            let bubbleWidth = min(256, max(220, proxy.size.width - horizontalMargin * 2))
-            let maxLeftX = max(horizontalMargin, proxy.size.width - horizontalMargin - bubbleWidth)
-            let bubbleLeftX = min(max(horizontalMargin, badgeMidX - bubbleWidth / 2), maxLeftX)
-            let arrowLocalX = min(max(Self.cornerRadius + Self.arrowWidth / 2 + 4, badgeMidX - bubbleLeftX),
-                                  bubbleWidth - Self.cornerRadius - Self.arrowWidth / 2 - 4)
-
-            let topLimit = max(proxy.safeAreaInsets.top + 12, 16)
-            let arrowTipY = max(topLimit + 152, badgeMinY - 4)
-            let maxBubbleHeight = max(152, arrowTipY - topLimit)
-
+            let layout = computeLayout(for: proxy)
             ZStack(alignment: .topLeading) {
-                Color.black.opacity(0.18)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { onDismiss() }
-                    .accessibilityLabel("关闭音质菜单")
-                    .accessibilityAddTraits(.isButton)
-
-                // Spans [topLimit ... arrowTipY]; `Spacer` above is non-hit-testable so
-                // taps above the bubble pass straight through to the dismiss scrim.
+                dismissScrim
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    popoverBubble(width: bubbleWidth, maxHeight: maxBubbleHeight, arrowCenterX: arrowLocalX)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+                    popoverBubble(layout: layout)
+                        .transition(bubbleTransition)
                 }
-                .frame(width: bubbleWidth, height: maxBubbleHeight, alignment: .bottom)
-                .offset(x: bubbleLeftX, y: topLimit)
+                .frame(width: layout.bubbleWidth, height: layout.maxBubbleHeight, alignment: .bottom)
+                .offset(x: layout.bubbleLeftX, y: layout.topLimit)
             }
         }
         .task(id: loadKey) {
             await model.load(track: track, player: player)
         }
+    }
+
+    private var dismissScrim: some View {
+        Color.black.opacity(0.18)
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture { onDismiss() }
+            .accessibilityLabel("关闭音质菜单")
+            .accessibilityAddTraits(.isButton)
     }
 
     private var loadKey: String {
@@ -686,122 +711,128 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
         ].joined(separator: "|")
     }
 
-    private func popoverBubble(width: CGFloat, maxHeight: CGFloat, arrowCenterX: CGFloat) -> some View {
+    private func popoverBubble(layout: PopoverLayout) -> some View {
         let shape = QualityPopoverBubbleShape(
             cornerRadius: Self.cornerRadius,
             arrowWidth: Self.arrowWidth,
             arrowHeight: Self.arrowHeight,
-            arrowCenterX: arrowCenterX
+            arrowCenterX: layout.arrowLocalX
         )
-        let header = model.header(for: track, player: player)
-        let chromeHeight = Self.headerHeight + Self.footerHeight + Self.arrowHeight + 2
-        let maxListHeight = max(56, maxHeight - chromeHeight)
-        let fallbackListHeight = CGFloat(max(model.rows.count, 1)) * 40 + 14
-        let resolvedListHeight = listContentHeight > 0
+        let chromeHeight: CGFloat = Self.headerHeight + Self.footerHeight + Self.arrowHeight + 2
+        let maxListHeight: CGFloat = max(56, layout.maxBubbleHeight - chromeHeight)
+        let fallbackListHeight: CGFloat = CGFloat(max(model.rows.count, 1)) * 40 + 14
+        let resolvedListHeight: CGFloat = listContentHeight > 0
             ? min(listContentHeight, maxListHeight)
             : min(fallbackListHeight, maxListHeight)
 
         return VStack(spacing: 0) {
-            // Top current-track status header
-            HStack(spacing: 5) {
-                Image(systemName: header.icon)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(header.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.white.opacity(0.76))
-            .frame(maxWidth: .infinity)
-            .frame(height: Self.headerHeight)
-            .padding(.horizontal, 14)
-
+            popoverHeader
             hairlineDivider
-
-            // Available quality tiers for the active source
-            if model.isLoading && model.rows.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white)
-                    Text("正在加载音质…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 60)
-            } else if model.rows.isEmpty {
-                Text(model.statusMessage ?? String(localized: "当前音源暂无可切换音质"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-            } else {
-                ScrollView(.vertical, showsIndicators: listContentHeight > maxListHeight + 1) {
-                    VStack(spacing: 2) {
-                        ForEach(model.rows) { row in
-                            tierRow(row)
-                        }
-                    }
-                    .padding(.vertical, 7)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        if abs(height - listContentHeight) > 0.5 {
-                            listContentHeight = height
-                        }
-                    }
-                }
-                .frame(height: resolvedListHeight)
-            }
-
+            popoverBody(maxListHeight: maxListHeight, resolvedListHeight: resolvedListHeight)
             hairlineDivider
-
-            // Bottom entry into full 音源优选 page
-            Button {
-                onOpenSourcePicker()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
-                    Text("切换音源")
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.94))
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.footerHeight)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("nowPlayingSwitchSource")
+            switchSourceFooter
         }
         .padding(.bottom, Self.arrowHeight)
-        .frame(width: width)
-        .background {
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(Color(white: 0.08).opacity(0.58))
-                shape.fill(
-                    LinearGradient(
-                        colors: [.white.opacity(0.08), .white.opacity(0.02), .black.opacity(0.10)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            }
-            .environment(\.colorScheme, .dark)
-        }
-        .overlay {
-            shape.strokeBorder(.white.opacity(0.20), lineWidth: 0.75)
-        }
+        .frame(width: layout.bubbleWidth)
+        .background { popoverBackground(shape: shape) }
+        .overlay { shape.strokeBorder(.white.opacity(0.20), lineWidth: 0.75) }
         .clipShape(shape)
         .contentShape(shape)
         .shadow(color: .black.opacity(0.42), radius: 22, x: 0, y: 10)
         .accessibilityIdentifier("nowPlayingQualityPopover")
+    }
+
+    private var popoverHeader: some View {
+        let header = model.header(for: track, player: player)
+        return HStack(spacing: 5) {
+            Image(systemName: header.icon)
+                .font(.system(size: 12.5, weight: .semibold))
+            Text(header.title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white.opacity(0.76))
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.headerHeight)
+        .padding(.horizontal, 14)
+    }
+
+    @ViewBuilder
+    private func popoverBody(maxListHeight: CGFloat, resolvedListHeight: CGFloat) -> some View {
+        if model.isLoading && model.rows.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                Text("正在加载音质…")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 60)
+        } else if model.rows.isEmpty {
+            Text(model.statusMessage ?? String(localized: "当前音源暂无可切换音质"))
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.68))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 56)
+        } else {
+            ScrollView(.vertical, showsIndicators: listContentHeight > maxListHeight + 1) {
+                VStack(spacing: 2) {
+                    ForEach(model.rows) { row in
+                        tierRow(row)
+                    }
+                }
+                .padding(.vertical, 7)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if abs(height - listContentHeight) > 0.5 {
+                        listContentHeight = height
+                    }
+                }
+            }
+            .frame(height: resolvedListHeight)
+        }
+    }
+
+    private var switchSourceFooter: some View {
+        Button {
+            onOpenSourcePicker()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.88))
+                Text("切换音源")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.94))
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.footerHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("nowPlayingSwitchSource")
+    }
+
+    private func popoverBackground(shape: QualityPopoverBubbleShape) -> some View {
+        ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(Color(white: 0.08).opacity(0.58))
+            shape.fill(
+                LinearGradient(
+                    colors: [.white.opacity(0.08), .white.opacity(0.02), .black.opacity(0.10)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        }
+        .environment(\.colorScheme, .dark)
     }
 
     private var hairlineDivider: some View {
