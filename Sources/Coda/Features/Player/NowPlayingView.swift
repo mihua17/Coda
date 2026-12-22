@@ -134,6 +134,8 @@ struct NowPlayingView: View {
     @State private var aiStemsPillDragDelta: CGSize = .zero
     @ObservedObject private var fullScreenStage = FoliaStageFullScreenController.shared
     @ObservedObject private var autoMixStatus = PlayerService.shared.autoMixStatus
+    @ObservedObject private var qualityMenu = NowPlayingQualityMenuController.shared
+    @State private var qualityMenuHostID = UUID()
 
     private var isDrivingModeActive: Bool {
         guard settings.enhancedFeaturesEnabled else { return false }
@@ -266,6 +268,29 @@ struct NowPlayingView: View {
             }
             .onChange(of: iPadPanel) { panel in
                 settings.iPadLastSidePanelRaw = panel.rawValue
+                if panel != .lyrics { qualityMenu.dismiss() }
+            }
+            .onChange(of: playlistTrack?.id) { id in
+                if id != nil { qualityMenu.dismiss() }
+            }
+            .onChange(of: autoMixStatus.isActive) { active in
+                if active { qualityMenu.dismiss() }
+            }
+            .onChange(of: player.showNowPlaying) { shown in
+                if !shown { qualityMenu.dismiss() }
+            }
+            .onChange(of: isDrivingModeActive) { active in
+                if active { qualityMenu.dismiss() }
+            }
+            .onChange(of: settings.foliaKineticLyricsEnabled) { active in
+                if active { qualityMenu.dismiss() }
+            }
+            .onAppear {
+                qualityMenu.registerHost(qualityMenuHostID)
+            }
+            .onDisappear {
+                qualityMenu.dismiss()
+                qualityMenu.unregisterHost(qualityMenuHostID)
             }
             #if os(macOS)
             .overlay(alignment: .top) {
@@ -297,6 +322,24 @@ struct NowPlayingView: View {
                 }
             }
             #endif
+            .overlayPreferenceValue(NowPlayingQualityBadgeAnchorKey.self) { anchor in
+                if qualityMenu.isPresented,
+                   let track = player.currentTrack,
+                   qualityMenu.presentedTrackID == track.id,
+                   !isDrivingModeActive,
+                   !settings.foliaKineticLyricsEnabled,
+                   !autoMixStatus.isActive {
+                    NowPlayingQualityQuickPopoverOverlay(
+                        track: track,
+                        anchor: anchor,
+                        onDismiss: { qualityMenu.dismiss() },
+                        onOpenSourcePicker: { qualityMenu.openFullSourcePicker(for: track) }
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .animation(reducePlayerMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86),
+                       value: qualityMenu.isPresented)
             .sheet(item: $activeActionSheet) { sheet in
                 switch sheet {
                 case .lastSimilar:
@@ -437,14 +480,19 @@ struct NowPlayingView: View {
                 mvController.handlePlayerExplicitSeek(to: player.livePlaybackTime, player: player)
             }
         }
-        .onChange(of: player.currentTrack?.id) { _ in
+        .onChange(of: player.currentTrack?.id) { id in
+            if qualityMenu.presentedTrackID != id {
+                qualityMenu.dismiss()
+            }
             if playlistTrack != nil { playlistTrack = player.currentTrack }
             iPadComments = iPadPanel == .comments
                 ? player.currentTrack.map { SongCommentsStore(track: $0) } : nil
         }
         #if os(macOS)
         .onExitCommand {
-            if fullScreenStage.isPresented {
+            if qualityMenu.isPresented {
+                qualityMenu.dismiss()
+            } else if fullScreenStage.isPresented {
                 fullScreenStage.close()
             } else if isInlineMVEnabled {
                 mvController.setInlineMV(false, track: player.currentTrack, player: player)
@@ -947,17 +995,26 @@ struct NowPlayingView: View {
                     registerPortraitControlsActivity()
                 }
             }
+            .onChange(of: qualityMenu.isPresented) { isOpen in
+                if isOpen {
+                    portraitControlsActivityGeneration &+= 1
+                } else {
+                    restartPortraitControlsIdleTimer()
+                }
+            }
             .task(id: portraitControlsActivityGeneration) {
                 let delaySeconds = settings.lyricsAutoFullscreenSeconds
                 guard delaySeconds > 0,
                       !settings.lockPortraitLyricsControls,
                       !showsArtwork, player.isPlaying, usesPortraitLyricsInterface, !portraitControlsCollapsed,
-                      !playerVoiceOverEnabled, !portraitControlsInteractionActive, !portraitMoreMenuOpen else { return }
+                      !playerVoiceOverEnabled, !portraitControlsInteractionActive, !portraitMoreMenuOpen,
+                      !qualityMenu.isPresented else { return }
                 do { try await Task.sleep(for: .seconds(delaySeconds)) }
                 catch { return }
                 guard !Task.isCancelled, settings.lyricsAutoFullscreenSeconds > 0,
                       !settings.lockPortraitLyricsControls,
-                      usesPortraitLyricsInterface, !portraitMoreMenuOpen else { return }
+                      usesPortraitLyricsInterface, !portraitMoreMenuOpen,
+                      !qualityMenu.isPresented else { return }
                 setPortraitControlsVisible(false)
             }
     }

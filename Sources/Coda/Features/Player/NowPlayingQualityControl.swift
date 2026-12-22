@@ -66,15 +66,14 @@ struct NowPlayingQualityControl: View {
     /// fallback can match the visible badge exactly.
     var visibleFrame: Binding<CGRect>? = nil
 
-    /// Opens 音源优选 for the current track; shared with the scrubber row's
-    /// finger fallback (see `NowPlayingScrubber`).
+    /// Toggles the anchored quick quality popover (falling back to 音源优选 if
+    /// no popover host is mounted); shared with the scrubber row's finger
+    /// fallback (see `NowPlayingScrubber`).
     @MainActor static func open(player: PlayerService) {
         // The 混音中 status is not a control: the scrubber row's finger
         // fallback, which still holds the badge's last frame, must not open
-        // 音源优选 through it mid-hand-over.
-        guard let track = player.currentTrack, !player.isSwitchingAudioQuality,
-              !player.autoMixStatus.isActive else { return }
-        MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(track: track)
+        // the quality menu through it mid-hand-over.
+        NowPlayingQualityMenuController.shared.toggle(for: player)
     }
 
     private var qualityButton: some View {
@@ -84,6 +83,9 @@ struct NowPlayingQualityControl: View {
             HStack(spacing: 4) {
                 if player.isSwitchingAudioQuality {
                     ProgressView().controlSize(.mini).tint(.white)
+                } else if player.playsDownloadedCopy {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 10.5, weight: .medium))
                 } else if let badgeQuality,
                           [AudioQuality.lossless, .hires, .jyeffect, .sky, .jymaster].contains(badgeQuality) {
                     QualityWaveMark()
@@ -103,6 +105,7 @@ struct NowPlayingQualityControl: View {
             .fixedSize(horizontal: true, vertical: false)
             // Taps count only on the drawn capsule, not the wider slot.
             .contentShape(Capsule())
+            .anchorPreference(key: NowPlayingQualityBadgeAnchorKey.self, value: .bounds) { $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.rowSpace)) } action: { frame in
                 visibleFrame?.wrappedValue = frame
             }
@@ -112,7 +115,7 @@ struct NowPlayingQualityControl: View {
         .disabled(player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)
-        .accessibilityHint("打开音源优选，选择音质或音源")
+        .accessibilityHint("展开音质快速切换菜单")
         .accessibilityIdentifier("nowPlayingAudioQuality")
     }
 }

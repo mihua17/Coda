@@ -829,3 +829,11 @@
 "已开启" = "On";
 "已关闭" = "Off";
 "需要处理" = "Needs Attention";
+"已下载文件" = "Downloaded File";
+"已缓存文件" = "Cached File";
+"切换音源" = "Switch Source";
+"正在加载音质…" = "Loading qualities…";
+"当前音源暂无可切换音质" = "No switchable qualities from this source";
+"展开音质快速切换菜单" = "Open quick quality menu";
+"关闭音质菜单" = "Close quality menu";
+"臻音" = "Master Effect";

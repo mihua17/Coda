@@ -42,6 +42,8 @@ struct AudioSourceStream: Sendable, Equatable {
     let quality: AudioQuality?
     /// Bits per second, when the source reports it.
     var bitrate: Int? = nil
+    /// Exact file size in bytes, when the source reports it.
+    var byteCount: Int64? = nil
     /// The unified quality title, with the reported or estimated bitrate.
     var title: String? = nil
     /// The script, platform and tier that gave the address, for a custom source.

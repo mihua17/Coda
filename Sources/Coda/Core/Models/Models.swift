@@ -775,54 +775,71 @@ struct AudioQualityOption: Identifiable, Equatable {
         self.restriction = restriction
     }
 
-    /// Short label shown inside the rounded-rectangle badge in the quality picker.
+    /// Short distinct label shown inside the capsule badge in the quick quality popover.
     var badgeText: String {
         switch quality {
         case .standard: return String(localized: "标准")
-        case .higher, .exhigh: return String(localized: "高品质")
+        case .higher: return String(localized: "较高")
+        case .exhigh: return String(localized: "极高")
         case .lossless: return String(localized: "无损")
         case .hires: return "Hi-Res"
-        case .jyeffect: return String(localized: "环绕")
-        case .sky: return String(localized: "沉浸")
+        case .jyeffect: return String(localized: "臻音")
+        case .sky: return String(localized: "全景声")
         case .jymaster: return String(localized: "母带")
         }
     }
 
-    /// Exact file size (`9.6 MB`) when reported, else estimated (`约 9.6 MB`) from bitrate & duration.
-    func fileSizeText(duration: TimeInterval) -> String? {
-        if let byteCount, byteCount > 0 {
-            return Self.formattedMB(Double(byteCount), estimated: false)
+    /// Formats audio file size in MB (using 1024 × 1024 bytes per MB, 1 decimal place):
+    /// 1. Prefers exact `sizeBytes` when available (`X.X MB`).
+    /// 2. Falls back to estimating from `bitrateKbps` and `durationSeconds` (`约 X.X MB`).
+    /// 3. Returns `nil` when neither yields a valid positive size (never `0.0 MB` or `NaN`).
+    static func formattedFileSize(
+        sizeBytes: Int64?,
+        bitrateKbps: Double?,
+        durationSeconds: Double
+    ) -> String? {
+        if let sizeBytes, sizeBytes > 0 {
+            let mb = Double(sizeBytes) / 1_048_576.0
+            guard mb.isFinite, mb > 0 else { return nil }
+            return String(format: "%.1f MB", max(0.1, mb))
         }
-        guard duration.isFinite, duration > 0 else { return nil }
-        let bps = bitrate
-            ?? Self.parsedBitrateBPS(from: title)
-            ?? Self.typicalBitrateBPS(for: quality)
-        guard bps > 0 else { return nil }
-        let bytes = bps * duration / 8
-        return Self.formattedMB(bytes, estimated: true)
+        guard let bitrateKbps, bitrateKbps.isFinite, bitrateKbps > 0,
+              durationSeconds.isFinite, durationSeconds > 0 else {
+            return nil
+        }
+        let mb = (bitrateKbps * 1000.0 / 8.0) * durationSeconds / 1_048_576.0
+        guard mb.isFinite, mb > 0 else { return nil }
+        return String(format: "约 %.1f MB", max(0.1, mb))
     }
 
-    private static func formattedMB(_ bytes: Double, estimated: Bool) -> String {
-        let mb = bytes / 1_048_576
-        let rounded = String(format: "%.1f", max(0.1, mb))
-        let text = rounded.hasSuffix(".0") ? String(rounded.dropLast(2)) : rounded
-        return "\(estimated ? "约 " : "")\(text) MB"
+    /// Reported or parsed bitrate in kbps (`bitrate` is stored in bps).
+    var resolvedBitrateKbps: Double? {
+        if let bitrate, bitrate.isFinite, bitrate > 0 {
+            return bitrate / 1000.0
+        }
+        return Self.parsedBitrateBPS(from: title).map { $0 / 1000.0 }
+    }
+
+    /// Exact file size (`238.7 MB`) when `byteCount` is present, else estimated (`约 238.7 MB`)
+    /// from bitrate & duration; returns `nil` if neither is known.
+    func fileSizeText(duration: TimeInterval) -> String? {
+        Self.formattedFileSize(
+            sizeBytes: byteCount,
+            bitrateKbps: resolvedBitrateKbps,
+            durationSeconds: duration
+        )
+    }
+
+    /// Appends the formatted file size to `title` when available, e.g. `母带 · 5946.2 kbps · 约 238.7 MB`.
+    func titleWithFileSize(duration: TimeInterval) -> String {
+        guard let sizeText = fileSizeText(duration: duration), !title.contains(sizeText) else { return title }
+        return title.isEmpty ? sizeText : "\(title) · \(sizeText)"
     }
 
     private static func parsedBitrateBPS(from title: String) -> Double? {
         guard let range = title.range(of: #"[0-9]+(?:\.[0-9]+)?(?=\s*kbps)"#, options: [.regularExpression, .caseInsensitive]),
               let kbps = Double(title[range]), kbps > 0 else { return nil }
         return kbps * 1000
-    }
-
-    private static func typicalBitrateBPS(for quality: AudioQuality) -> Double {
-        switch quality {
-        case .standard: return 128_000
-        case .higher: return 192_000
-        case .exhigh: return 320_000
-        case .lossless: return 900_000
-        case .hires, .jyeffect, .sky, .jymaster: return 2_400_000
-        }
     }
 
     /// What "best" compares: the tier the file holds, not the one named.
@@ -893,11 +910,18 @@ struct AudioQualityOption: Identifiable, Equatable {
                      bitrate: measured?.value)
     }
 
-    /// A downloaded or cached file: the container's bitrate, else size ÷ duration.
-    static func unifiedLocal(url: URL, quality: AudioQuality, duration: TimeInterval) -> Self {
+    /// A downloaded or cached file: the container's bitrate, else size ÷ duration,
+    /// carrying exact on-disk `byteCount` when readable.
+    static func unifiedLocal(url: URL, quality: AudioQuality, duration: TimeInterval, byteCount fallbackByteCount: Int64? = nil) -> Self {
         let measured = localBitrate(url: url, duration: duration)
-        return .init(quality: quality, title: unifiedTitle(quality: quality, bitrate: measured?.value,
-                                                           estimated: measured?.estimated ?? false))
+        let onDiskSize = url.isFileURL
+            ? (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init).flatMap { $0 > 0 ? $0 : nil }
+            : nil
+        let exactBytes = onDiskSize ?? fallbackByteCount.flatMap { $0 > 0 ? $0 : nil }
+        return .init(quality: quality,
+                     title: unifiedTitle(quality: quality, bitrate: measured?.value, estimated: measured?.estimated ?? false),
+                     byteCount: exactBytes,
+                     bitrate: measured?.value)
     }
 
     private static func localBitrate(url: URL, duration: TimeInterval) -> (value: Double, estimated: Bool)? {

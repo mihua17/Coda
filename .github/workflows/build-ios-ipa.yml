@@ -31,10 +31,11 @@ jobs:
       - name: Swift build
         run: swift build
 
-      - name: Swift test (stall & NowPlaying regression)
+      - name: Swift test (stall, NowPlaying & quality size regression)
         run: |
           swift test --filter PlaybackStallDetectorTests
           swift test --filter nowPlayingLiveClockSanitizationAndArtworkPreservation
+          swift test --filter AudioQualityFileSizeTests
 
   ios-ipa:
     runs-on: macos-26

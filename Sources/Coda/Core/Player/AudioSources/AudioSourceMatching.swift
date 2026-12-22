@@ -34,8 +34,12 @@ enum AudioSourceTiers {
             guard let stream, let served = stream.quality,
                   !options.contains(where: { $0.quality == served }) else { continue }
             // A tier named by the server is checked against its bitrate as well.
-            options.append(AudioQualityOption(quality: served, title: stream.title ?? AudioQualityOption.unifiedTitle(quality: served))
-                .checked(bitrate: stream.bitrate.map(Double.init)))
+            options.append(AudioQualityOption(
+                quality: served,
+                title: stream.title ?? AudioQualityOption.unifiedTitle(quality: served),
+                byteCount: stream.byteCount,
+                bitrate: stream.bitrate.map(Double.init)
+            ).checked(bitrate: stream.bitrate.map(Double.init)))
         }
         // Nothing plays and the platform said why: no permission, not "not found".
         if options.isEmpty, let refusal { throw PlaybackRestriction(reason: refusal) }

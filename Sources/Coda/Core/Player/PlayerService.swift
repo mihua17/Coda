@@ -450,6 +450,26 @@ final class PlayerService: ObservableObject {
     var playingDownloadID: String? { offlinePlaybackLease?.descriptor.identity.id }
     /// Whether the current song plays from its copy in the playback cache.
     var playsCachedCopy: Bool { offlinePlaybackLease == nil && audioCacheLease != nil }
+    /// Exact on-disk file size in bytes when playing a downloaded or local file.
+    var playingLocalFileByteCount: Int64? {
+        if let lease = offlinePlaybackLease {
+            if let onDisk = (try? lease.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), onDisk > 0 {
+                return onDisk
+            }
+            return lease.descriptor.byteCount > 0 ? lease.descriptor.byteCount : nil
+        }
+        if let url = currentAudioURL, url.isFileURL,
+           let onDisk = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), onDisk > 0 {
+            return onDisk
+        }
+        return nil
+    }
+    /// Known stream bitrate in kbps for immediate size estimation before async probing finishes.
+    var currentBitrateKbps: Double? {
+        if let bps = externalBitrate, bps > 0 { return Double(bps) / 1000.0 }
+        if let kbps = reportingBitrate, kbps > 0 { return Double(kbps) }
+        return nil
+    }
     private var offlineScan: Task<Void, Never>?
     private var offlineScanID = UUID()
     private var networkState = DownloadNetworkState.unknown
