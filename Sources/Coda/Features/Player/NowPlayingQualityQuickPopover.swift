@@ -1,4 +1,22 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
+
+@MainActor
+private enum NowPlayingQualityHaptics {
+    static func lightImpact() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+    }
+
+    static func selection() {
+        #if os(iOS)
+        UISelectionFeedbackGenerator().selectionChanged()
+        #endif
+    }
+}
 
 /// Reports the drawn quality capsule's bounds to `NowPlayingView` so the quick
 /// quality popover anchors directly above the badge across all layouts.
@@ -47,6 +65,7 @@ final class NowPlayingQualityMenuController: ObservableObject {
         } else {
             presentedTrackID = track.id
         }
+        NowPlayingQualityHaptics.lightImpact()
     }
 
     func dismiss() {
@@ -613,33 +632,51 @@ final class NowPlayingQualityQuickModel: ObservableObject {
     }
 }
 
-/// Anchored dark frosted popover rendered directly above the NowPlaying quality badge.
-struct NowPlayingQualityQuickPopoverOverlay: View {
-    let track: Track
+/// Geometry metrics shared between the host overlay and bubble view.
+private struct QualityPopoverLayout {
+    let bubbleWidth: CGFloat
+    let bubbleLeftX: CGFloat
+    let arrowLocalX: CGFloat
+    let topLimit: CGFloat
+    let maxBubbleHeight: CGFloat
+
+    var anchorUnitPoint: UnitPoint {
+        UnitPoint(x: arrowLocalX / max(bubbleWidth, 1), y: 1.0)
+    }
+}
+
+/// Hosts the anchored quick quality popover in `NowPlayingView` so both the
+/// scrim fade and the arrow-anchored spring pop-out animate smoothly on insert
+/// and removal without intercepting touches while closed.
+struct NowPlayingQualityQuickPopoverHost: View {
     let anchor: Anchor<CGRect>?
-    let onDismiss: () -> Void
-    let onOpenSourcePicker: () -> Void
+    let isAllowed: Bool
 
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var controller = NowPlayingQualityMenuController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var model = NowPlayingQualityQuickModel()
-    @State private var listContentHeight: CGFloat = 0
 
-    private static let cornerRadius: CGFloat = 20
-    private static let arrowWidth: CGFloat = 16
+    private static let cornerRadius: CGFloat = 28
+    private static let arrowWidth: CGFloat = 18
     private static let arrowHeight: CGFloat = 8
-    private static let headerHeight: CGFloat = 40
-    private static let footerHeight: CGFloat = 46
 
-    private struct PopoverLayout {
-        let bubbleWidth: CGFloat
-        let bubbleLeftX: CGFloat
-        let arrowLocalX: CGFloat
-        let topLimit: CGFloat
-        let maxBubbleHeight: CGFloat
+    private var activeTrack: Track? {
+        guard isAllowed,
+              let track = player.currentTrack,
+              controller.presentedTrackID == track.id else { return nil }
+        return track
     }
 
-    private func computeLayout(for proxy: GeometryProxy) -> PopoverLayout {
+    private var isShowing: Bool { activeTrack != nil }
+
+    private var presentationAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+        return isShowing
+            ? .spring(response: 0.30, dampingFraction: 0.78)
+            : .easeOut(duration: 0.16)
+    }
+
+    private func computeLayout(for proxy: GeometryProxy) -> QualityPopoverLayout {
         let safeRect = anchor.map { proxy[$0] }
         let hasValidAnchor = safeRect.map { !$0.isEmpty && $0.minX.isFinite && $0.minY.isFinite } ?? false
         let fallbackCenterX: CGFloat = proxy.size.width / 2
@@ -648,17 +685,19 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
         let badgeMinY: CGFloat = hasValidAnchor ? (safeRect?.minY ?? fallbackTopY) : fallbackTopY
 
         let horizontalMargin: CGFloat = 16
-        let bubbleWidth: CGFloat = min(256, max(220, proxy.size.width - horizontalMargin * 2))
+        let bubbleWidth: CGFloat = min(244, max(216, proxy.size.width - horizontalMargin * 2))
         let maxLeftX: CGFloat = max(horizontalMargin, proxy.size.width - horizontalMargin - bubbleWidth)
         let bubbleLeftX: CGFloat = min(max(horizontalMargin, badgeMidX - bubbleWidth / 2), maxLeftX)
-        let minArrowX: CGFloat = Self.cornerRadius + Self.arrowWidth / 2 + 4
+        let minArrowX: CGFloat = Self.cornerRadius + Self.arrowWidth / 2 + 6
         let maxArrowX: CGFloat = bubbleWidth - minArrowX
-        let arrowLocalX: CGFloat = min(max(minArrowX, badgeMidX - bubbleLeftX), maxArrowX)
+        let arrowLocalX: CGFloat = minArrowX <= maxArrowX
+            ? min(max(minArrowX, badgeMidX - bubbleLeftX), maxArrowX)
+            : bubbleWidth / 2
 
         let topLimit: CGFloat = max(proxy.safeAreaInsets.top + 12, 16)
-        let arrowTipY: CGFloat = max(topLimit + 152, badgeMinY - 4)
-        let maxBubbleHeight: CGFloat = max(152, arrowTipY - topLimit)
-        return PopoverLayout(
+        let arrowTipY: CGFloat = max(topLimit + 160, badgeMinY - 3)
+        let maxBubbleHeight: CGFloat = max(160, arrowTipY - topLimit)
+        return QualityPopoverLayout(
             bubbleWidth: bubbleWidth,
             bubbleLeftX: bubbleLeftX,
             arrowLocalX: arrowLocalX,
@@ -667,38 +706,80 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
         )
     }
 
-    private var bubbleTransition: AnyTransition {
+    private func bubbleTransition(layout: QualityPopoverLayout) -> AnyTransition {
         if reduceMotion { return .opacity }
-        return .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom))
+        let anchorPoint = layout.anchorUnitPoint
+        return .asymmetric(
+            insertion: .scale(scale: 0.78, anchor: anchorPoint).combined(with: .opacity),
+            removal: .scale(scale: 0.86, anchor: anchorPoint).combined(with: .opacity)
+        )
     }
 
     var body: some View {
         GeometryReader { proxy in
             let layout = computeLayout(for: proxy)
             ZStack(alignment: .topLeading) {
-                dismissScrim
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    popoverBubble(layout: layout)
-                        .transition(bubbleTransition)
+                if isShowing {
+                    dismissScrim
+                        .transition(.opacity)
                 }
-                .frame(width: layout.bubbleWidth, height: layout.maxBubbleHeight, alignment: .bottom)
-                .offset(x: layout.bubbleLeftX, y: layout.topLimit)
+                if let track = activeTrack {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        NowPlayingQualityQuickPopoverBubble(
+                            track: track,
+                            layout: layout,
+                            cornerRadius: Self.cornerRadius,
+                            arrowWidth: Self.arrowWidth,
+                            arrowHeight: Self.arrowHeight,
+                            onDismiss: { controller.dismiss() },
+                            onOpenSourcePicker: { controller.openFullSourcePicker(for: track) }
+                        )
+                    }
+                    .frame(width: layout.bubbleWidth, height: layout.maxBubbleHeight, alignment: .bottom)
+                    .offset(x: layout.bubbleLeftX, y: layout.topLimit)
+                    .transition(bubbleTransition(layout: layout))
+                }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .animation(presentationAnimation, value: isShowing)
         }
-        .task(id: loadKey) {
-            await model.load(track: track, player: player)
-        }
+        .allowsHitTesting(isShowing)
     }
 
     private var dismissScrim: some View {
-        Color.black.opacity(0.18)
+        Color.black.opacity(0.04)
             .ignoresSafeArea()
             .contentShape(Rectangle())
-            .onTapGesture { onDismiss() }
+            .onTapGesture {
+                NowPlayingQualityHaptics.lightImpact()
+                controller.dismiss()
+            }
             .accessibilityLabel("关闭音质菜单")
             .accessibilityAddTraits(.isButton)
     }
+}
+
+/// Anchored dark frosted popover bubble rendered directly above the NowPlaying quality badge.
+private struct NowPlayingQualityQuickPopoverBubble: View {
+    let track: Track
+    let layout: QualityPopoverLayout
+    let cornerRadius: CGFloat
+    let arrowWidth: CGFloat
+    let arrowHeight: CGFloat
+    let onDismiss: () -> Void
+    let onOpenSourcePicker: () -> Void
+
+    @EnvironmentObject private var player: PlayerService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @StateObject private var model = NowPlayingQualityQuickModel()
+    @State private var listContentHeight: CGFloat = 0
+    @State private var pendingSelectionID: String?
+    @State private var dismissTask: Task<Void, Never>?
+
+    private static let headerHeight: CGFloat = 44
+    private static let footerHeight: CGFloat = 50
 
     private var loadKey: String {
         [
@@ -711,50 +792,61 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
         ].joined(separator: "|")
     }
 
-    private func popoverBubble(layout: PopoverLayout) -> some View {
+    var body: some View {
         let shape = QualityPopoverBubbleShape(
-            cornerRadius: Self.cornerRadius,
-            arrowWidth: Self.arrowWidth,
-            arrowHeight: Self.arrowHeight,
+            cornerRadius: cornerRadius,
+            arrowWidth: arrowWidth,
+            arrowHeight: arrowHeight,
             arrowCenterX: layout.arrowLocalX
         )
-        let chromeHeight: CGFloat = Self.headerHeight + Self.footerHeight + Self.arrowHeight + 2
+        let chromeHeight: CGFloat = Self.headerHeight + Self.footerHeight + arrowHeight + 2
         let maxListHeight: CGFloat = max(56, layout.maxBubbleHeight - chromeHeight)
-        let fallbackListHeight: CGFloat = CGFloat(max(model.rows.count, 1)) * 40 + 14
+        let fallbackListHeight: CGFloat = CGFloat(max(model.rows.count, 1)) * 44 + 16
         let resolvedListHeight: CGFloat = listContentHeight > 0
             ? min(listContentHeight, maxListHeight)
             : min(fallbackListHeight, maxListHeight)
 
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             popoverHeader
             hairlineDivider
             popoverBody(maxListHeight: maxListHeight, resolvedListHeight: resolvedListHeight)
             hairlineDivider
             switchSourceFooter
         }
-        .padding(.bottom, Self.arrowHeight)
+        .padding(.bottom, arrowHeight)
         .frame(width: layout.bubbleWidth)
         .background { popoverBackground(shape: shape) }
-        .overlay { shape.strokeBorder(.white.opacity(0.20), lineWidth: 0.75) }
+        .overlay { popoverRimHighlight(shape: shape) }
         .clipShape(shape)
         .contentShape(shape)
-        .shadow(color: .black.opacity(0.42), radius: 22, x: 0, y: 10)
+        .shadow(color: .black.opacity(0.34), radius: 26, x: 0, y: 12)
         .accessibilityIdentifier("nowPlayingQualityPopover")
+        .task(id: loadKey) {
+            await model.load(track: track, player: player)
+        }
+        .onDisappear {
+            dismissTask?.cancel()
+            dismissTask = nil
+            pendingSelectionID = nil
+        }
     }
 
     private var popoverHeader: some View {
         let header = model.header(for: track, player: player)
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             Image(systemName: header.icon)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: 12.5, weight: .medium))
             Text(header.title)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: .regular))
                 .lineLimit(1)
         }
-        .foregroundStyle(.white.opacity(0.76))
+        .foregroundStyle(.white.opacity(0.62))
+        .padding(.top, 2)
         .frame(maxWidth: .infinity)
         .frame(height: Self.headerHeight)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 18)
+        .contentShape(Rectangle())
+        .onTapGesture {}
     }
 
     @ViewBuilder
@@ -766,25 +858,26 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
                     .tint(.white)
                 Text("正在加载音质…")
                     .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(.white.opacity(0.68))
             }
             .frame(maxWidth: .infinity)
             .frame(height: 60)
         } else if model.rows.isEmpty {
             Text(model.statusMessage ?? String(localized: "当前音源暂无可切换音质"))
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.68))
+                .foregroundStyle(.white.opacity(0.64))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, minHeight: 56)
         } else {
             ScrollView(.vertical, showsIndicators: listContentHeight > maxListHeight + 1) {
-                VStack(spacing: 2) {
+                VStack(spacing: 3) {
                     ForEach(model.rows) { row in
                         tierRow(row)
                     }
                 }
-                .padding(.vertical, 7)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     if abs(height - listContentHeight) > 0.5 {
                         listContentHeight = height
@@ -797,82 +890,129 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
 
     private var switchSourceFooter: some View {
         Button {
+            guard dismissTask == nil else { return }
+            NowPlayingQualityHaptics.lightImpact()
             onOpenSourcePicker()
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .font(.system(size: 14.5, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.90))
                 Text("切换音源")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .font(.system(size: 14.5, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.92))
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .frame(height: Self.footerHeight)
-            .contentShape(Rectangle())
+            .frame(height: Self.footerHeight - 8)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QualityPopoverRowButtonStyle())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .accessibilityIdentifier("nowPlayingSwitchSource")
     }
 
+    @ViewBuilder
     private func popoverBackground(shape: QualityPopoverBubbleShape) -> some View {
-        ZStack {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(Color(white: 0.08).opacity(0.58))
-            shape.fill(
-                LinearGradient(
-                    colors: [.white.opacity(0.08), .white.opacity(0.02), .black.opacity(0.10)],
-                    startPoint: .top,
-                    endPoint: .bottom
+        if reduceTransparency {
+            shape.fill(Color(white: 0.13).opacity(0.96))
+        } else {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(Color.black.opacity(0.18))
+                shape.fill(
+                    LinearGradient(
+                        colors: [.white.opacity(0.11), .white.opacity(0.02), .black.opacity(0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
-            )
+            }
+            .environment(\.colorScheme, .dark)
         }
-        .environment(\.colorScheme, .dark)
+    }
+
+    private func popoverRimHighlight(shape: QualityPopoverBubbleShape) -> some View {
+        shape.strokeBorder(
+            LinearGradient(
+                colors: [
+                    .white.opacity(0.32),
+                    .white.opacity(0.12),
+                    .white.opacity(0.10),
+                    .white.opacity(0.22)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            lineWidth: 0.85
+        )
     }
 
     private var hairlineDivider: some View {
         Rectangle()
-            .fill(.white.opacity(0.12))
+            .fill(.white.opacity(0.11))
             .frame(height: 0.5)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 20)
+    }
+
+    private func handleTierSelection(_ row: NowPlayingQualityQuickModel.TierRow) {
+        guard dismissTask == nil else { return }
+        NowPlayingQualityHaptics.selection()
+        let alreadyActive = row.isSelected
+        model.select(row, track: track, player: player)
+        if alreadyActive || reduceMotion {
+            onDismiss()
+            return
+        }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) {
+            pendingSelectionID = row.id
+        }
+        dismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(95))
+            guard !Task.isCancelled else { return }
+            onDismiss()
+        }
     }
 
     private func tierRow(_ row: NowPlayingQualityQuickModel.TierRow) -> some View {
-        Button {
-            onDismiss()
-            model.select(row, track: track, player: player)
+        let isSelected = pendingSelectionID != nil ? (pendingSelectionID == row.id) : row.isSelected
+        return Button {
+            handleTierSelection(row)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 16) {
                 Text(row.badgeText)
-                    .font(.system(size: 12.5, weight: row.isSelected ? .semibold : .medium))
-                    .foregroundStyle(row.isSelected ? Color.black.opacity(0.90) : Color.white.opacity(0.92))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.black.opacity(0.90) : Color.white.opacity(0.88))
                     .lineLimit(1)
-                    .frame(minWidth: 56)
+                    .frame(minWidth: 62)
                     .padding(.horizontal, 9)
-                    .frame(height: 26)
+                    .frame(height: 27)
                     .background {
-                        if row.isSelected {
-                            Capsule().fill(Color.white)
+                        if isSelected {
+                            Capsule()
+                                .fill(Color.white)
+                                .shadow(color: .black.opacity(0.18), radius: 4, x: 0, y: 1)
                         } else {
-                            Capsule().fill(Color.white.opacity(0.04))
+                            Capsule()
+                                .fill(Color.white.opacity(0.03))
                         }
                     }
                     .overlay {
-                        if !row.isSelected {
-                            Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 0.9)
+                        if !isSelected {
+                            Capsule().strokeBorder(.white.opacity(0.38), lineWidth: 0.85)
                         }
                     }
 
                 if let sizeText = row.sizeText {
                     Text(sizeText)
-                        .font(.system(size: 14, weight: row.isSelected ? .semibold : .regular))
+                        .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(row.isSelected ? Color.white : Color.white.opacity(0.76))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.96) : Color.white.opacity(0.60))
                         .lineLimit(1)
                 }
 
@@ -880,22 +1020,104 @@ struct NowPlayingQualityQuickPopoverOverlay: View {
 
                 if row.isDownloaded {
                     Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(row.isSelected ? Color.white : Color.white.opacity(0.74))
+                        .font(.system(size: 15.5, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.96) : Color.white.opacity(0.68))
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QualityPopoverRowButtonStyle())
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(row.isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// Rounded popover container with an integrated downward pointer arrow on its bottom edge.
+/// Frosted highlight + tactile micro-scale feedback for rows inside the quality
+/// popover, including a brief pulse for quick taps inside the vertical scroll view.
+private struct QualityPopoverRowButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        QualityPopoverRowButton(configuration: configuration)
+    }
+}
+
+private struct QualityPopoverRowButton: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+
+    @State private var pulsing = false
+    @State private var pulseTask: Task<Void, Never>?
+    #if os(macOS)
+    @State private var hovering = false
+    #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(role: configuration.role, action: handleTap) {
+            configuration.label
+        }
+        .buttonStyle(QualityPopoverRowPressReader(
+            pulsing: pulsing,
+            hovering: isHovering,
+            reduceMotion: reduceMotion
+        ))
+        #if os(macOS)
+        .onHover { hovering = $0 }
+        #endif
+        .onDisappear {
+            pulseTask?.cancel()
+            pulseTask = nil
+            pulsing = false
+        }
+    }
+
+    private var isHovering: Bool {
+        #if os(macOS)
+        hovering
+        #else
+        false
+        #endif
+    }
+
+    private func handleTap() {
+        pulseTask?.cancel()
+        pulsing = true
+        configuration.trigger()
+        pulseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            pulsing = false
+        }
+    }
+}
+
+private struct QualityPopoverRowPressReader: ButtonStyle {
+    let pulsing: Bool
+    let hovering: Bool
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = configuration.isPressed || pulsing
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.white.opacity(active ? 0.13 : (hovering ? 0.06 : 0)))
+            }
+            .scaleEffect(active && !reduceMotion ? 0.97 : 1.0)
+            .animation(
+                reduceMotion ? nil : (active
+                    ? .easeOut(duration: 0.08)
+                    : .spring(response: 0.24, dampingFraction: 0.78)),
+                value: active
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
+    }
+}
+
+/// Rounded popover container with an integrated downward pointer arrow and
+/// smooth shoulder fillets on its bottom edge.
 private struct QualityPopoverBubbleShape: InsettableShape {
     let cornerRadius: CGFloat
     let arrowWidth: CGFloat
@@ -921,8 +1143,9 @@ private struct QualityPopoverBubbleShape: InsettableShape {
         let bodyBottom = box.maxY - arrowHeight
         let r = min(cornerRadius, box.width / 2, (bodyBottom - box.minY) / 2)
         let halfArrow = arrowWidth / 2
-        let minArrowX = box.minX + r + halfArrow + 2
-        let maxArrowX = box.maxX - r - halfArrow - 2
+        let fillet: CGFloat = 4
+        let minArrowX = box.minX + r + halfArrow + fillet + 2
+        let maxArrowX = box.maxX - r - halfArrow - fillet - 2
         let ax = minArrowX <= maxArrowX
             ? min(max(arrowCenterX, minArrowX), maxArrowX)
             : box.midX
@@ -945,13 +1168,21 @@ private struct QualityPopoverBubbleShape: InsettableShape {
             endAngle: .degrees(90),
             clockwise: false
         )
-        path.addLine(to: CGPoint(x: ax + halfArrow, y: bodyBottom))
-        path.addLine(to: CGPoint(x: ax + 1.6, y: box.maxY - 1.4))
+        path.addLine(to: CGPoint(x: ax + halfArrow + fillet, y: bodyBottom))
         path.addQuadCurve(
-            to: CGPoint(x: ax - 1.6, y: box.maxY - 1.4),
+            to: CGPoint(x: ax + halfArrow - 1.5, y: bodyBottom + 1.8),
+            control: CGPoint(x: ax + halfArrow, y: bodyBottom)
+        )
+        path.addLine(to: CGPoint(x: ax + 1.8, y: box.maxY - 1.5))
+        path.addQuadCurve(
+            to: CGPoint(x: ax - 1.8, y: box.maxY - 1.5),
             control: CGPoint(x: ax, y: box.maxY)
         )
-        path.addLine(to: CGPoint(x: ax - halfArrow, y: bodyBottom))
+        path.addLine(to: CGPoint(x: ax - halfArrow + 1.5, y: bodyBottom + 1.8))
+        path.addQuadCurve(
+            to: CGPoint(x: ax - halfArrow - fillet, y: bodyBottom),
+            control: CGPoint(x: ax - halfArrow, y: bodyBottom)
+        )
         path.addLine(to: CGPoint(x: box.minX + r, y: bodyBottom))
         path.addArc(
             center: CGPoint(x: box.minX + r, y: bodyBottom - r),

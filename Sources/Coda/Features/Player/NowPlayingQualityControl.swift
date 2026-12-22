@@ -7,7 +7,13 @@ import SwiftUI
 struct NowPlayingQualityControl: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var autoMix = PlayerService.shared.autoMixStatus
+    @ObservedObject private var qualityMenu = NowPlayingQualityMenuController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isMenuOpen: Bool {
+        guard let trackID = player.currentTrack?.id else { return false }
+        return qualityMenu.presentedTrackID == trackID
+    }
 
     private var currentQuality: AudioQuality? {
         player.servedQuality.flatMap(AudioQuality.init(rawValue:))
@@ -96,12 +102,16 @@ struct NowPlayingQualityControl: View {
                     .lineLimit(1)
             }
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.70))
-            .padding(.horizontal, 7)
-            .frame(height: 21)
-            .overlay {
-                Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+            .foregroundStyle(.white.opacity(isMenuOpen ? 0.96 : 0.72))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background {
+                Capsule().fill(.white.opacity(isMenuOpen ? 0.16 : 0.04))
             }
+            .overlay {
+                Capsule().strokeBorder(.white.opacity(isMenuOpen ? 0.52 : 0.30), lineWidth: 0.75)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isMenuOpen)
             .fixedSize(horizontal: true, vertical: false)
             // Taps count only on the drawn capsule, not the wider slot.
             .contentShape(Capsule())
@@ -111,12 +121,30 @@ struct NowPlayingQualityControl: View {
             }
             .frame(maxWidth: .infinity, minHeight: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QualityBadgeButtonStyle())
         .disabled(player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)
         .accessibilityHint("展开音质快速切换菜单")
         .accessibilityIdentifier("nowPlayingAudioQuality")
+    }
+}
+
+/// Subtle tactile press feedback for the scrubber's quality capsule without
+/// adding any drag gesture that could contend with `PlayerSlider`.
+private struct QualityBadgeButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1.0)
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed
+                    ? .easeOut(duration: 0.08)
+                    : .spring(response: 0.24, dampingFraction: 0.72)),
+                value: configuration.isPressed
+            )
     }
 }
 

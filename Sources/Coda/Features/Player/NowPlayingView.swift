@@ -323,23 +323,13 @@ struct NowPlayingView: View {
             }
             #endif
             .overlayPreferenceValue(NowPlayingQualityBadgeAnchorKey.self) { anchor in
-                if qualityMenu.isPresented,
-                   let track = player.currentTrack,
-                   qualityMenu.presentedTrackID == track.id,
-                   !isDrivingModeActive,
-                   !settings.foliaKineticLyricsEnabled,
-                   !autoMixStatus.isActive {
-                    NowPlayingQualityQuickPopoverOverlay(
-                        track: track,
-                        anchor: anchor,
-                        onDismiss: { qualityMenu.dismiss() },
-                        onOpenSourcePicker: { qualityMenu.openFullSourcePicker(for: track) }
-                    )
-                    .transition(.opacity)
-                }
+                NowPlayingQualityQuickPopoverHost(
+                    anchor: anchor,
+                    isAllowed: !isDrivingModeActive
+                        && !settings.foliaKineticLyricsEnabled
+                        && !autoMixStatus.isActive
+                )
             }
-            .animation(reducePlayerMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86),
-                       value: qualityMenu.isPresented)
             .sheet(item: $activeActionSheet) { sheet in
                 switch sheet {
                 case .lastSimilar:
