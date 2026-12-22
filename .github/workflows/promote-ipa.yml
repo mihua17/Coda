@@ -8,7 +8,7 @@ jobs:
   promote:
     runs-on: ubuntu-latest
     steps:
-      - name: Download artifact and publish latest-unsigned release
+      - name: Download artifact and diagnose release publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -18,23 +18,23 @@ jobs:
           RELEASE_TAG: "latest-unsigned"
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > artifact.zip
-          unzip -q artifact.zip -d extracted
-          ls -lh extracted/
-          IPA="$(find extracted -name '*.ipa' | head -n 1)"
-          test -n "$IPA"
-          NOTES="$(printf 'Unsigned iOS Release (arm64) build from commit `%s` ([workflow run #51068891227](%s/%s/actions/runs/51068891227/attempts/1)). Re-sign before installing on device.' \
-            "$SHORT_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY")"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$IPA" --clobber
-            gh release edit "$RELEASE_TAG" \
-              --title "Latest Unsigned IPA (${SHORT_SHA})" \
-              --notes "$NOTES" \
-              --latest
-          else
-            gh release create "$RELEASE_TAG" "$IPA" \
-              --target "$TARGET_SHA" \
-              --title "Latest Unsigned IPA (${SHORT_SHA})" \
-              --notes "$NOTES" \
-              --latest
-          fi
+          echo "gh version: $(gh --version | head -n 1)"
+          gh api -i -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+            -f tag_name="$RELEASE_TAG" \
+            -f target_commitish="$TARGET_SHA" \
+            -f name="Latest Unsigned IPA (${SHORT_SHA})" \
+            -f body="diag" \
+            -F draft=true || true
+          echo "--- try with target_commitish=main ---"
+          gh api -i -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+            -f tag_name="$RELEASE_TAG" \
+            -f target_commitish="main" \
+            -f name="Latest Unsigned IPA (${SHORT_SHA})" \
+            -f body="diag" \
+            -F draft=true || true
+          echo "--- try creating tag ref ---"
+          gh api -i -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${RELEASE_TAG}" \
+            -f sha="$TARGET_SHA" || true
+          echo "--- cleanup draft if created ---"
+          gh api "repos/${GITHUB_REPOSITORY}/releases" --jq '.[] | "\(.id) \(.tag_name) draft=\(.draft)"' || true
