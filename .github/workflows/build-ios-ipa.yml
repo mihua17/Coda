@@ -80,10 +80,17 @@ jobs:
             "$SHORT_SHA" "$GITHUB_RUN_NUMBER" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/Coda-iOS-unsigned.ipa --clobber
-            gh release edit "$RELEASE_TAG" \
-              --title "Latest Unsigned IPA (${SHORT_SHA})" \
-              --notes "$NOTES" \
-              --latest
+            IS_PRE="$(gh release view "$RELEASE_TAG" --json isPrerelease -q '.isPrerelease')"
+            if [ "$IS_PRE" = "true" ]; then
+              gh release edit "$RELEASE_TAG" \
+                --title "Latest Unsigned IPA (${SHORT_SHA})" \
+                --notes "$NOTES"
+            else
+              gh release edit "$RELEASE_TAG" \
+                --title "Latest Unsigned IPA (${SHORT_SHA})" \
+                --notes "$NOTES" \
+                --latest
+            fi
           else
             gh release create "$RELEASE_TAG" dist/Coda-iOS-unsigned.ipa \
               --target "$TARGET_REF" \

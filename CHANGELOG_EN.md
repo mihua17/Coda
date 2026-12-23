@@ -1,7 +1,33 @@
-# Changelog (Coda 7obu Enhanced · Coda 7obu 增强版 · 91vrvd Fork)
+# Changelog (Coda Enhanced · Based on 91vrvd/Coda)
 
 > Language: [中文](CHANGELOG.md) · **English**
-> Forked from **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** (GNU AGPL-3.0). Public source and release builds ship strictly clean with zero bundled third-party audio sources or platform plugins.
+> Based on **[91vrvd/Coda](https://github.com/91vrvd/Coda)** (`v1.5.0`) and forked from **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** (GNU AGPL-3.0). Public source and release builds ship strictly clean with zero bundled third-party audio sources or platform plugins.
+
+---
+
+## v1.5.1 (2026-12-23 · Quick Quality Popover, Stall Auto-Switch, Total Storage Limit & Lock Screen Clock Fix)
+
+A focused enhancement and stability release built on `v1.5.0`:
+
+### New Features & UI Polish
+- **Now Playing Quick Quality Popover & MB File Sizes**:
+  - Tapping the quality badge below the progress bar now opens an arrow-anchored dark frosted-glass popover (`NowPlayingQualityQuickPopover`) with refined translucency and spring animations, showing track status (`Downloaded File` / `Cached File`), available quality tiers with formatted file sizes, instant switching, and a `Switch Source` footer row to open the full picker.
+  - Added unified `AudioQualityOption.formattedFileSize(sizeBytes:bitrateKbps:durationSeconds:)` (prefers exact byte count, falls back to bitrate × duration estimate with `约 ` prefix, hides when unavailable) and displayed MB sizes across `PlaybackSourcePicker`.
+- **Automatic Source Switch / Downgrade on Repeated Stalls (OFF by Default)**:
+  - Added `卡顿自动换源` toggle under **Quality Preferences** (default OFF), with configurable trigger threshold (`2–5`, default `3`) and strategy (**Prefer highest quality from another source** or **Downgrade current source first**).
+  - `PlaybackStallDetector` counts only rebuffering (`playing` → `loading`) within a 30s sliding window, ignores seek/manual switch/resume within 2.5s and local files, and resets after 15s of stable playback.
+  - `PlaybackStallFallbackPlanner` tracks a per-track blacklist (`source + quality`), probes remaining sources if an initial race didn't finish, resumes at the saved playback position without changing global quality preferences, preserves background `keep-alive`, guards against re-entrancy/races, and logs events to `RunLog`.
+- **Total-Usage Storage Limit Checklist & Safe Priority Eviction**:
+  - Upgraded **Settings → Storage, Downloads & Prefetch** to **Total Storage Limit** with an 11-category checklist (`StorageLimitCategory`) and live `Included X / Limit Y` summary.
+  - Reclaims only checked auto-evictable categories (`temporary` → `networkCache` & `diagnostics` → `library` → `imageCache` → `musicCache`) in a bounded single pass while protecting active temp files, downloaded artwork (`OfflineMetadataStore`), playing/prefetched tracks, and all 5 non-evictable categories.
+  - Added `StorageBudgetCoordinator` (45s TTL off-main caching for non-audio directories) and refactored `AudioCache` to a path-keyed multi-quality index.
+
+### Fixes & Verification
+- **Fixed Lock Screen / Dynamic Island / CarPlay Lyrics Progress Snapback**:
+  - Centralized `MPNowPlayingInfoCenter.default().nowPlayingInfo` updates in `NowPlayingManager` to always write live sanitized elapsed time and playback rate from the engine without refreshing `MPMediaItemPropertyArtwork`.
+- **Tests & CI**:
+  - **58 / 58** targeted unit tests passed on `macos-15` + `Xcode 26.3`, covering stall detection, live NowPlaying clock sanitization, quality file sizes, and storage budget eviction.
+  - Updated `.github/workflows/build-ios-ipa.yml` to skip `--latest` when editing an existing prerelease.
 
 ---
 

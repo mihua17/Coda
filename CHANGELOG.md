@@ -1,7 +1,35 @@
-# 更新日志（Coda 7obu 增强版 · Coda 7obu Enhanced · 91vrvd Fork）
+# 更新日志（Coda 增强版 · 基于 91vrvd/Coda）
 
 > 语言切换：**中文** · [English](CHANGELOG_EN.md)
-> 本项目基于上游 **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)**（AGPL-3.0）持续二次开发；公开版源码与安装包严格遵循零内置第三方音源与插件的合规标准。
+> 本项目基于上游 **[91vrvd/Coda](https://github.com/91vrvd/Coda)**（`v1.5.0`）与 **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)**（AGPL-3.0）持续二次开发；公开版源码与安装包严格遵循零内置第三方音源与插件的合规标准。
+
+---
+
+## v1.5.1（2026-12-23 · 播放页音质快捷浮层 + 卡顿自动换源 + 总占用智能清理 + 锁屏歌词进度修复）
+
+基于 `v1.5.0` 的专项体验与稳定性增强版，聚焦播放页交互打磨、弱网续播韧性、存储空间精细化管控与锁屏时钟准确性：
+
+### 新增功能与交互优化
+- **播放页音质快捷浮层与文件大小（MB）显示**：
+  - 点击播放页进度条下方音质徽章，不再直接跳转「音源优选」，而是在徽章正上方以箭头锚定弹出毛玻璃深色圆角菜单（`NowPlayingQualityQuickPopover`），支持点击外部空白区域或切歌自动收起，并优化磨砂透光质感、布局间距与弹簧动效。
+  - 浮层顶部显示当前曲目状态（如「已下载文件」「已缓存文件」），主体列出当前音源实际返回的所有音质档位（左胶囊边框标签、当前选中项白底深色字高亮、中间展示 `约 X.X MB` 或本地精确 `X.X MB`、右侧下载图标），点击即可切换并收起；底部分割线下方提供「切换音源」入口直达完整「音源优选」页。
+  - 统一封装 `AudioQualityOption.formattedFileSize(sizeBytes:bitrateKbps:durationSeconds:)`（优先真实字节数，缺失时按码率 × 时长估算并加「约 」前缀，均缺失时自动隐藏），「音源优选」顶部「当前」副标题及下方各音质行同步展示文件大小。
+- **连续卡顿自动换源 / 降级（默认关闭，按需开启）**：
+  - 在「音源优选 → 期望音质」中「优先全景声」开关下方新增 **「卡顿自动换源」**（持久化保存，默认关闭）；开启后可配置 **「连续卡顿触发次数」**（2–5 次，默认 3 次）与 **「切换策略」**（**「优先切换其他音源最高音质」** 默认 / **「优先当前音源降级」**）。
+  - `PlaybackStallDetector` 仅统计歌曲进入过播放后的二次缓冲（`playing` → `loading`），30 秒滑动窗口达阈值即触发；过滤 seek、手动切源/音质与暂停恢复后 2.5 秒内的加载，忽略本地已下载/已缓存文件，稳定播放 15 秒自动复位计数。
+  - `PlaybackStallFallbackPlanner` 按单曲维护「已卡顿黑名单」（`音源标识 + 音质档位`），切歌或手动重选时清空；自动模式竞速秒播未完成全部探测时主动补探其他音源；切换前记录进度并在新源就绪后自动 seek 断点续播，不修改全局 Wi-Fi / 蜂窝期望音质；后台（`app=background`）期间保持 `keep-alive` 不断音，加入并发取消与防重入保护，并完整接入 `RunLog` 运行日志。
+- **总占用存储上限、多选判定清单与安全优先自动清理**：
+  - 「设置 → 存储、下载与预缓存」将原仅针对歌曲缓存的上限升级为 **「总占用上限」**，新增 **「计入上限判定」** 圆角方框多选清单（11 项分类），实时显示 **「已计入 X / 上限 Y」** 动态汇总与轻量提示。
+  - 区分 **6 项可自动清理**（歌曲缓存、图片缓存、临时文件、歌单与曲库快照、网络缓存、诊断记录，默认全选并兼容老版本迁移）与 **5 项仅计入统计、严禁自动删除**（已下载、下载索引、账号资料、应用本体、设置与其他，附浅色提示副标题）。
+  - 超限时按严格安全顺序单轮有界清理：**临时文件 → 网络缓存与诊断记录 → 歌单与曲库快照 → 图片缓存 → 歌曲缓存**，始终跳过近期活跃临时文件、已下载歌曲封面（`OfflineMetadataStore`）、正在播放或预缓存歌曲及不可删除项；不可删除项单独超限时立即结束，避免死循环。
+  - 新增 `StorageBudgetCoordinator` 对非音频目录统计做 45 秒 TTL 后台异步节流缓存；重构 `AudioCache` 为按文件路径键控的多音质索引，消除按写盘全目录扫描与孤儿 JSON；调整勾选或调小上限时立即刷新并在超限时触发后台清理。
+
+### 问题修复与验证
+- **修复锁屏 / 灵动岛 / 车载蓝牙歌词切句导致进度条回跳 Bug**：
+  - 统一 `NowPlayingManager` 中 `MPNowPlayingInfoCenter.default().nowPlayingInfo` 写入路径，新增实时时钟清洗逻辑（`sanitizedPlaybackClock`、`applyingLivePlaybackClock`），每次切句或恢复显示均直接读取播放引擎实时进度与速率（防御 NaN / 负值），并保持不重复刷新封面 `MPMediaItemPropertyArtwork` 的性能优化。
+- **CI 构建与单元测试验证**：
+  - GitHub Actions（`macos-15` + `Xcode 26.3`）`Swift build` 与 9 组核心/存储回归单元测试共 **58 / 58 全部通过**（含新增 `PlaybackStallDetectorTests` 9 项、`nowPlayingLiveClockSanitizationAndArtworkPreservation` 1 项、`AudioQualityFileSizeTests` 5 项、`StorageLimitBudgetTests` 10 项）。
+  - 修复 `.github/workflows/build-ios-ipa.yml` 在更新 prerelease 时传递 `--latest` 触发 HTTP 422 的脚本问题。
 
 ---
 
