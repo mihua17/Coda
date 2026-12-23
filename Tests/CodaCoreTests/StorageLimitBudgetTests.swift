@@ -14,7 +14,8 @@ struct StorageLimitBudgetTests {
         #expect(StorageLimitCategory.evictionOrder == [
             .temporary, .networkCache, .diagnostics, .library, .imageCache, .musicCache,
         ])
-        #expect(StorageLimitCategory.evictionOrder.allSatisfy(\.isAutoEvictable))
+        let allOrderEvictable = StorageLimitCategory.evictionOrder.allSatisfy { $0.isAutoEvictable }
+        #expect(allOrderEvictable)
         for category in nonEvictable {
             #expect(category.nonEvictableNotice != nil)
         }
@@ -103,7 +104,8 @@ struct StorageLimitBudgetTests {
         // Only checked auto-evictable categories are visited, once each, in exact priority order.
         #expect(attempted == [.temporary, .imageCache, .musicCache])
         #expect(report.visitedOrder == [.temporary, .imageCache, .musicCache])
-        #expect(attempted.allSatisfy(\.isAutoEvictable))
+        let allAttemptedEvictable = attempted.allSatisfy { $0.isAutoEvictable }
+        #expect(allAttemptedEvictable)
         #expect(report.totalReclaimedBytes == 1_200)
         #expect(report.includedBytesBefore == 10_750)
         #expect(report.includedBytesAfter == 9_550)
