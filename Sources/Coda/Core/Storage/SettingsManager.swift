@@ -573,6 +573,7 @@ final class SettingsManager: ObservableObject {
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
+        static let storageLimitIncludedCategories = "settings.storageLimitIncludedCategories"
         static let showInAppVolumeControl = "settings.showInAppVolumeControl"
         static let preferSystemVolumeHUD = "settings.preferSystemVolumeHUD"
         static let enforceBluetoothCarControl = "settings.enforceBluetoothCarControl"
@@ -870,8 +871,45 @@ final class SettingsManager: ObservableObject {
                 audioCacheSizeMB = normalizedValue
                 return
             }
+            RunLog.setting("总占用上限 (MB)", oldValue, audioCacheSizeMB)
             UserDefaults.standard.set(audioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
         }
+    }
+
+    /// Categories counted toward the total storage limit check. Only checked categories
+    /// with `isAutoEvictable == true` can ever be evicted automatically.
+    @Published var storageLimitIncludedCategories: Set<StorageLimitCategory> {
+        didSet {
+            guard storageLimitIncludedCategories != oldValue else { return }
+            let rawValues = storageLimitIncludedCategories.map(\.rawValue).sorted()
+            UserDefaults.standard.set(rawValues, forKey: Keys.storageLimitIncludedCategories)
+            RunLog.info(.settings, "总占用上限计入项：\(rawValues.isEmpty ? "无" : rawValues.joined(separator: ", "))")
+        }
+    }
+
+    var hasAutoEvictableStorageLimitCategory: Bool {
+        storageLimitIncludedCategories.contains(where: \.isAutoEvictable)
+    }
+
+    func setStorageLimitCategory(_ category: StorageLimitCategory, included: Bool) {
+        var updated = storageLimitIncludedCategories
+        if included {
+            updated.insert(category)
+        } else {
+            updated.remove(category)
+        }
+        storageLimitIncludedCategories = updated
+    }
+
+    /// Loads persisted included categories; returns `StorageLimitCategory.defaultIncluded`
+    /// when the key is absent (fresh install or upgrading from older builds).
+    nonisolated static func loadStorageLimitIncludedCategories(
+        from defaults: UserDefaults = .standard
+    ) -> Set<StorageLimitCategory> {
+        guard let rawValues = defaults.stringArray(forKey: Keys.storageLimitIncludedCategories) else {
+            return StorageLimitCategory.defaultIncluded
+        }
+        return Set(rawValues.compactMap(StorageLimitCategory.init(rawValue:)))
     }
 
     /// Light, dark, or following the system. Per device: never taken from sync.
@@ -1992,6 +2030,7 @@ final class SettingsManager: ObservableObject {
         let normalizedAudioCacheSizeMB = Self.normalizedAudioCacheSizeMB(storedAudioCacheSizeMB)
         audioCacheSizeMB = normalizedAudioCacheSizeMB
         defaults.set(normalizedAudioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
+        storageLimitIncludedCategories = Self.loadStorageLimitIncludedCategories(from: defaults)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .auto
         defaults.removeObject(forKey: "settings.nowPlayingMode")
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true

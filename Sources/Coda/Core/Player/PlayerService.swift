@@ -730,11 +730,9 @@ final class PlayerService: ObservableObject {
         }
         observePrefetchInputs()
         setUpAutoMix()
-        // The cache keeps its default limit until something writes to it, and
-        // trims to that on every release; a cache-only session must not lose
-        // songs on the way.
-        if SettingsManager.shared.enableAudioCache {
-            Task { try? await AudioCache.shared.enforce(maximumSizeMB: await SettingsManager.shared.effectiveAudioCacheSizeMB()) }
+        // Enforce total storage budget asynchronously on launch without blocking startup.
+        Task.detached(priority: .utility) {
+            _ = await StorageBudgetCoordinator.shared.enforceCurrentSettings(reason: "launch")
         }
         restoreState()
         // Restoring a paused session does not call startPlaying. Its lyrics
@@ -4622,6 +4620,16 @@ final class PlayerService: ObservableObject {
             self.prefetchUpdateScheduled = false
             self.updatePrefetch()
         }
+    }
+
+    /// Track IDs that automatic cache eviction must never delete: the currently
+    /// playing song plus any songs currently being prefetched or in the active window.
+    var protectedCacheTrackIDs: Set<Int> {
+        var ids = queuePrefetcher.protectedTrackIDs
+        if let currentID = currentTrack?.id {
+            ids.insert(currentID)
+        }
+        return ids
     }
 
     /// Buffering holds the window rather than ending it: a seek or a song

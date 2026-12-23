@@ -34,11 +34,17 @@ jobs:
       - name: Swift build
         run: swift build
 
-      - name: Swift test (stall, NowPlaying & quality size regression)
+      - name: Swift test (stall, NowPlaying, quality size & storage budget regression)
         run: |
           swift test --filter PlaybackStallDetectorTests
           swift test --filter nowPlayingLiveClockSanitizationAndArtworkPreservation
           swift test --filter AudioQualityFileSizeTests
+          swift test --filter StorageLimitBudgetTests
+          swift test --filter StorageUsageTests
+          swift test --filter AutomaticCacheLimitTests
+          swift test --filter AudioCacheTests
+          swift test --filter AudioCacheBestCopyTests
+          swift test --filter ImageCacheClearTests
 
       - name: Build unsigned iOS IPA
         run: |
